@@ -1,0 +1,8 @@
+.DS_Store
+build/
+*.gz
+*.pcap
+*.pcapng
+*.zst
+*.zip
+*.csv
