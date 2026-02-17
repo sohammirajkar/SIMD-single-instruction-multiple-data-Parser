@@ -109,6 +109,43 @@ elseif(SIMD_X86)
     target_compile_options(itch_research PRIVATE -mavx2 -msse4.2)
 endif()
 
+add_executable(simd_user_app
+    tools/simd_user_app.cpp
+)
+target_include_directories(simd_user_app PRIVATE ${CMAKE_SOURCE_DIR})
+if(ZLIB_FOUND)
+    target_link_libraries(simd_user_app PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(simd_user_app PRIVATE SIMD_HAS_ZLIB=1)
+else()
+    target_compile_definitions(simd_user_app PRIVATE SIMD_HAS_ZLIB=0)
+endif()
+
+if(MSVC)
+    if(SIMD_X86)
+        target_compile_options(simd_user_app PRIVATE /arch:AVX2)
+    endif()
+elseif(SIMD_X86)
+    target_compile_options(simd_user_app PRIVATE -mavx2 -msse4.2)
+endif()
+
+add_executable(simd_gateway
+    tools/simd_gateway.cpp
+)
+target_include_directories(simd_gateway PRIVATE ${CMAKE_SOURCE_DIR})
+if(ZLIB_FOUND)
+    target_link_libraries(simd_gateway PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(simd_gateway PRIVATE SIMD_HAS_ZLIB=1)
+else()
+    target_compile_definitions(simd_gateway PRIVATE SIMD_HAS_ZLIB=0)
+endif()
+if(MSVC)
+    if(SIMD_X86)
+        target_compile_options(simd_gateway PRIVATE /arch:AVX2)
+    endif()
+elseif(SIMD_X86)
+    target_compile_options(simd_gateway PRIVATE -mavx2 -msse4.2)
+endif()
+
 # ─── Build Info ──────────────────────────────────────────────────────────────
 
 message(STATUS "")
@@ -122,6 +159,8 @@ message(STATUS "    simd_benchmark - throughput/latency tests")
 message(STATUS "    simd_tests     - correctness tests")
 message(STATUS "    itch_replay    - replay ITCH historical files")
 message(STATUS "    itch_research  - export ITCH book features to CSV")
+message(STATUS "    simd_user_app  - one-command PM/quant report generator")
+message(STATUS "    simd_gateway   - live/pcap production ingestion runtime")
 if(ZLIB_FOUND)
     message(STATUS "  Zlib:        found (itch_replay supports .gz directly)")
 else()

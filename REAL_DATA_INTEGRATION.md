@@ -7,6 +7,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j4
 ./build/itch_replay /absolute/path/to/ITCH_binary_file [max_messages]
 ./build/itch_research /absolute/path/to/ITCH_binary_or_gz /absolute/path/to/features.csv [max_messages] [emit_every_n]
+./build/simd_user_app --input /absolute/path/to/ITCH_binary_or_gz --out-dir /tmp/simd_report --emit-every 200
+./build/simd_gateway --mode pcap_mold --input /absolute/path/to/feed.pcap --out-dir /tmp/ops
 ```
 
 ## Phase 1 (already enabled): historical ITCH replay
@@ -15,6 +17,8 @@ cmake --build build -j4
 - Emit parser event counts and throughput.
 - Track parse errors and partial trailing bytes.
 - Export top-of-book research features as CSV using `itch_research`.
+- Generate PM/quant-friendly report bundles using `simd_user_app`.
+- Run production ingest/observability path using `simd_gateway`.
 
 ## Phase 2 (next): pcap-to-ITCH packet extraction
 

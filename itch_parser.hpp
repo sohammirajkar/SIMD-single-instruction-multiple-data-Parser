@@ -183,16 +183,24 @@ public:
         uint16_t msg_len = readU16(buf);
         if (UNLIKELY(len < (size_t)(msg_len + 2))) return 0;
 
-        // Dispatch by message type (first byte of body)
-        uint8_t msg_type = buf[2];
-        const uint8_t* msg = buf + 2;   // Start of message body
+        parseBody(buf + 2, msg_len, true);
+        return msg_len + 2;
+    }
 
-        int expected_size = expectedMessageSize(msg_type);
-        if (expected_size > 0 && msg_len < (uint16_t)expected_size) {
+    /**
+     * Parse one raw ITCH message body (without 2-byte length prefix).
+     * Returns true if decoded/consumed, false on malformed body.
+     */
+    bool parseBody(const uint8_t* msg, size_t msg_len, bool count_prefix_bytes = false) {
+        if (UNLIKELY(!msg || msg_len < 1)) return false;
+
+        const uint8_t msg_type = msg[0];
+        const int expected_size = expectedMessageSize(msg_type);
+        if (expected_size > 0 && msg_len < (size_t)expected_size) {
             ++stats_.parse_errors;
             ++stats_.unknown_messages;
-            stats_.bytes_processed += msg_len + 2;
-            return msg_len + 2;
+            stats_.bytes_processed += msg_len + (count_prefix_bytes ? 2 : 0);
+            return false;
         }
 
         ++stats_.total_messages;
@@ -202,50 +210,42 @@ public:
                 parseAddOrder(msg, false);
                 ++stats_.add_orders;
                 break;
-
             case MSG_ADD_ORDER_MPID:
                 parseAddOrder(msg, true);
                 ++stats_.add_orders;
                 break;
-
             case MSG_ORDER_CANCEL:
                 parseCancelOrder(msg);
                 ++stats_.cancel_orders;
                 break;
-
             case MSG_ORDER_DELETE:
                 parseDeleteOrder(msg);
                 ++stats_.cancel_orders;
                 break;
-
             case MSG_ORDER_REPLACE:
                 parseReplaceOrder(msg);
                 ++stats_.modify_orders;
                 break;
-
             case MSG_ORDER_EXECUTED:
             case MSG_ORDER_EXEC_PRICE:
                 parseOrderExecuted(msg);
                 ++stats_.trades;
                 break;
-
             case MSG_TRADE:
                 parseTrade(msg);
                 ++stats_.trades;
                 break;
-
             case MSG_TRADING_ACTION:
                 parseTradingAction(msg);
                 ++stats_.trading_status;
                 break;
-
             default:
                 ++stats_.unknown_messages;
                 break;
         }
 
-        stats_.bytes_processed += msg_len + 2;
-        return msg_len + 2;
+        stats_.bytes_processed += msg_len + (count_prefix_bytes ? 2 : 0);
+        return true;
     }
 
     /**

@@ -13,7 +13,10 @@
 #include "itch_parser.hpp"
 #include "fix_parser.hpp"
 #include "mdp3_parser.hpp"
+#include "mdp3_session.hpp"
 #include "order_book.hpp"
+#include "ring_buffer.hpp"
+#include "moldudp64.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -434,6 +437,121 @@ void testOrderBook() {
     TEST_ASSERT_EQ(top.ask_price, add_ask.price, "Ask side remains intact");
 }
 
+// ─── Ring Buffer Tests ────────────────────────────────────────────────────────
+void testRingBuffers() {
+    testSection("Ring Buffers (SPSC/MPMC)");
+
+    {
+        SPSCQueue<uint64_t, 8> q;
+        TEST_ASSERT(q.push(10), "SPSC push #1");
+        TEST_ASSERT(q.push(20), "SPSC push #2");
+        uint64_t v = 0;
+        TEST_ASSERT(q.pop(v), "SPSC pop #1");
+        TEST_ASSERT_EQ(v, 10ULL, "SPSC value #1");
+        TEST_ASSERT(q.pop(v), "SPSC pop #2");
+        TEST_ASSERT_EQ(v, 20ULL, "SPSC value #2");
+    }
+
+    {
+        MPMCQueue<uint64_t, 1024> q;
+        for (uint64_t i = 1; i <= 100; i++) {
+            TEST_ASSERT(q.push(i), "MPMC push");
+        }
+        uint64_t sum = 0;
+        uint64_t v = 0;
+        for (int i = 0; i < 100; i++) {
+            TEST_ASSERT(q.pop(v), "MPMC pop");
+            sum += v;
+        }
+        TEST_ASSERT_EQ(sum, 5050ULL, "MPMC sum 1..100");
+    }
+}
+
+// ─── MoldUDP64 Decoder / Recovery Tests ──────────────────────────────────────
+struct TestRecoveryRequester : public RecoveryRequester {
+    std::vector<MoldGap> gaps;
+    void request(const MoldGap& g) override { gaps.push_back(g); }
+};
+
+void testMoldDecoder() {
+    testSection("MoldUDP64 + Recovery");
+
+    TestRecoveryRequester req;
+    MoldUDP64Decoder dec(&req);
+    int callbacks = 0;
+    dec.onMessage([&](const uint8_t* msg, size_t len) {
+        ++callbacks;
+        TEST_ASSERT(len > 0, "Mold message payload non-empty");
+        TEST_ASSERT(msg[0] == 'A' || msg[0] == 'X', "Mold payload type test");
+    });
+
+    auto makePacket = [](uint64_t seq, const std::vector<std::vector<uint8_t>>& msgs) {
+        std::vector<uint8_t> p;
+        p.resize(20);
+        memcpy(p.data(), "TESTSESSN1", 10);
+        for (int i = 0; i < 8; i++) {
+            p[10 + i] = (uint8_t)((seq >> ((7 - i) * 8)) & 0xFF);
+        }
+        uint16_t mc = (uint16_t)msgs.size();
+        p[18] = (uint8_t)(mc >> 8);
+        p[19] = (uint8_t)(mc & 0xFF);
+        for (const auto& m : msgs) {
+            uint16_t len = (uint16_t)m.size();
+            p.push_back((uint8_t)(len >> 8));
+            p.push_back((uint8_t)(len & 0xFF));
+            p.insert(p.end(), m.begin(), m.end());
+        }
+        return p;
+    };
+
+    auto p1 = makePacket(100, {{'A', 1, 2}, {'X', 3}});
+    auto p2 = makePacket(103, {{'A', 4}});
+    auto p3 = makePacket(105, {{'A', 5}});
+
+    TEST_ASSERT(dec.decodePacket(p1.data(), p1.size()), "Decode first Mold packet");
+    TEST_ASSERT(dec.decodePacket(p2.data(), p2.size()), "Decode second Mold packet");
+    TEST_ASSERT(dec.decodePacket(p3.data(), p3.size()), "Decode third Mold packet");
+    TEST_ASSERT_EQ(callbacks, 4, "All Mold messages callbacked");
+
+    TEST_ASSERT_EQ(req.gaps.size(), (size_t)2, "Two gap requests");
+    if (req.gaps.size() >= 2) {
+        TEST_ASSERT_EQ(req.gaps[0].start_seq, 102ULL, "Gap #1 start seq");
+        TEST_ASSERT_EQ(req.gaps[0].count, 1ULL, "Gap #1 size");
+        TEST_ASSERT_EQ(req.gaps[1].start_seq, 104ULL, "Gap #2 start seq");
+        TEST_ASSERT_EQ(req.gaps[1].count, 1ULL, "Gap #2 size");
+    }
+}
+
+void testMDP3SessionManager() {
+    testSection("MDP3 Session Manager");
+
+    MDP3SessionManager mgr;
+    int gaps = 0;
+    mgr.onGap([&](const MDP3Gap& g) {
+        ++gaps;
+        TEST_ASSERT_EQ(g.expected_seq, 101U, "MDP3 expected seq on gap");
+        TEST_ASSERT_EQ(g.received_seq, 103U, "MDP3 received seq on gap");
+    });
+
+    auto pkt = [](uint32_t seq) {
+        std::vector<uint8_t> p(12, 0);
+        p[0] = (uint8_t)(seq & 0xFF);
+        p[1] = (uint8_t)((seq >> 8) & 0xFF);
+        p[2] = (uint8_t)((seq >> 16) & 0xFF);
+        p[3] = (uint8_t)((seq >> 24) & 0xFF);
+        return p;
+    };
+
+    auto p100 = pkt(100);
+    auto p103 = pkt(103);
+    TEST_ASSERT(mgr.onPacket(MDP3Channel::A, p100.data(), p100.size()), "MDP3 pkt seq100 accepted");
+    TEST_ASSERT(mgr.onPacket(MDP3Channel::A, p103.data(), p103.size()), "MDP3 pkt seq103 accepted");
+    TEST_ASSERT_EQ(gaps, 1, "MDP3 gap callback count");
+    TEST_ASSERT(mgr.inRecovery(), "MDP3 session marked in recovery");
+    mgr.markRecovered();
+    TEST_ASSERT(!mgr.inRecovery(), "MDP3 recovery cleared");
+}
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 int main() {
     printf("=================================================\n");
@@ -451,6 +569,9 @@ int main() {
     testMDP3Prices();
     testAlignment();
     testOrderBook();
+    testRingBuffers();
+    testMoldDecoder();
+    testMDP3SessionManager();
 
     printf("\n=================================================\n");
     printf("  Results: %d/%d tests passed",
